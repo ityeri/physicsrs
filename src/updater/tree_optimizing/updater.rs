@@ -1,12 +1,14 @@
 use std::sync::Arc;
 
 use glam::DVec2;
+use rayon::iter::IndexedParallelIterator;
 use rayon::iter::IntoParallelIterator;
 use rayon::iter::IntoParallelRefIterator;
 use rayon::iter::ParallelIterator;
 
 use crate::Body;
 use crate::World;
+use crate::metrics::start_clock;
 use crate::updater::BaseUpdater;
 
 #[derive(Clone, Copy)]
@@ -27,6 +29,7 @@ impl Rect {
         }
     }
 
+    #[inline]
     fn contain(&self, v: DVec2) -> bool {
         self.min_x <= v.x && v.x <= self.max_x && self.min_y <= v.y && v.y <= self.max_y
     }
@@ -39,6 +42,9 @@ pub struct Node {
     pub mass: f64,
     pub children: Option<Vec<Arc<Node>>>,
 }
+
+/// Minimum bodies to use parallel tree construction
+const PARALLEL_THRESHOLD: usize = 1000;
 
 impl Node {
     pub fn create_node(bodies: Vec<&Body>, region: Rect) -> Node {
@@ -55,23 +61,18 @@ impl Node {
             };
         }
 
+        // Calculate center of mass and total mass in a single pass
         let mut position_sum = DVec2::ZERO;
         let mut mass = 0.0;
 
-        for body in bodies.clone() {
+        for body in &bodies {
             position_sum += body.position * body.mass;
-            mass += body.mass
+            mass += body.mass;
         }
 
-        let center = if bodies.is_empty() {
-            DVec2::new(
-                (region.min_x + region.max_x) / 2.0,
-                (region.min_y + region.max_y) / 2.0,
-            )
-        } else {
-            position_sum / mass
-        };
+        let center = position_sum / mass;
 
+        // Calculate radius (max distance from center)
         let radius = bodies
             .iter()
             .map(|body| center.distance(body.position))
@@ -84,26 +85,58 @@ impl Node {
             let center_x = (region.min_x + region.max_x) / 2.0;
             let center_y = (region.min_y + region.max_y) / 2.0;
 
-            Some(
-                vec![
-                    Rect::new(region.min_x, region.min_y, center_x, center_y),
-                    Rect::new(center_x, region.min_y, region.max_x, center_y),
-                    Rect::new(region.min_x, center_y, center_x, region.max_y),
-                    Rect::new(center_x, center_y, region.max_x, region.max_y),
-                ]
-                .into_par_iter()
-                .map(|region| {
-                    Arc::new(Node::create_node(
-                        bodies
-                            .iter()
-                            .copied()
-                            .filter(|body| region.contain(body.position))
-                            .collect::<Vec<&Body>>(),
-                        region,
-                    ))
-                })
-                .collect::<Vec<Arc<Node>>>(),
-            )
+            let quadrants = [
+                Rect::new(region.min_x, region.min_y, center_x, center_y),
+                Rect::new(center_x, region.min_y, region.max_x, center_y),
+                Rect::new(region.min_x, center_y, center_x, region.max_y),
+                Rect::new(center_x, center_y, region.max_x, region.max_y),
+            ];
+
+            // Only use parallel processing for large body counts
+            if bodies.len() >= PARALLEL_THRESHOLD {
+                // Pre-partition bodies into quadrants to avoid repeated filtering
+                let mut quadrant_bodies: [Vec<&Body>; 4] = [
+                    Vec::with_capacity(bodies.len() / 4),
+                    Vec::with_capacity(bodies.len() / 4),
+                    Vec::with_capacity(bodies.len() / 4),
+                    Vec::with_capacity(bodies.len() / 4),
+                ];
+
+                for body in bodies {
+                    let idx = if body.position.x < center_x {
+                        if body.position.y < center_y { 0 } else { 2 }
+                    } else {
+                        if body.position.y < center_y { 1 } else { 3 }
+                    };
+                    quadrant_bodies[idx].push(body);
+                }
+
+                // Process quadrants in parallel
+                Some(
+                    quadrant_bodies
+                        .into_par_iter()
+                        .zip(quadrants)
+                        .map(|(bodies, region)| Arc::new(Node::create_node(bodies, region)))
+                        .collect::<Vec<Arc<Node>>>(),
+                )
+            } else {
+                // For small body counts, sequential is faster (avoids parallel overhead)
+                Some(
+                    quadrants
+                        .into_iter()
+                        .map(|region| {
+                            Arc::new(Node::create_node(
+                                bodies
+                                    .iter()
+                                    .copied()
+                                    .filter(|body| region.contain(body.position))
+                                    .collect::<Vec<&Body>>(),
+                                region,
+                            ))
+                        })
+                        .collect::<Vec<Arc<Node>>>(),
+                )
+            }
         };
 
         Node {
@@ -165,6 +198,8 @@ impl Updater {
     }
 
     pub fn update_with_node(&self, world: &World, dt: f64, root_node: Arc<Node>) -> World {
+        let _guard = start_clock();
+
         World::new(
             world
                 .bodies
