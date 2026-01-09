@@ -5,13 +5,15 @@ edition = "2024"
 
 [dependencies]
 clock = { git = "https://github.com/ityeri/clock.git", version = "0.1.0" }
+gl = "0.14.0"
 glam = "0.30.9"
 lazy_static = "1.5.0"
 parking_lot = "0.12.5"
 rand = "0.9.2"
 rayon = "1.11.0"
 scrollrs = { git = "https://github.com/ityeri/scrollrs", version = "0.1.0" }
-sdl2 = "0.38.0"
+sdl2 = { version = "0.38.0", features = ["raw-window-handle"] }
 
 [profile.release]
-opt-level = "z"
+opt-level = 3
+lto = true
