@@ -55,7 +55,12 @@ fn main() {
     let generate_radius = 50.0;
     let mut rng = rand::rng();
 
-    for _ in 0..10000 {
+    let n = std::env::var("NUM_BODIES")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(10000);
+
+    for _ in 0..n {
         let position = loop {
             let temp_position = DVec2::new(
                 rng.random_range(-generate_radius..generate_radius),

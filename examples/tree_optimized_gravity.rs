@@ -22,7 +22,9 @@ fn main() {
     let mut screen_width: u32 = 500;
     let mut screen_height: u32 = 500;
     let fps: f64 = 120000000000000.0;
-    let mut dt: f64 = 1.0 / fps;
+    let mut dt: f64;
+
+    physicsrs::metrics::start_logger(std::time::Duration::from_secs(2));
 
     // sdl setup
     let sdl = sdl2::init().unwrap();
@@ -58,7 +60,12 @@ fn main() {
     let generate_radius = 50.0;
     let mut rng = rand::rng();
 
-    for _ in 0..10000 {
+    let n = std::env::var("NUM_BODIES")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(10000);
+
+    for _ in 0..n {
         let position = loop {
             let temp_position = DVec2::new(
                 rng.random_range(-generate_radius..generate_radius),
@@ -95,18 +102,14 @@ fn main() {
                             adaptor.resized(screen_width as f64, screen_height as f64, None, None);
                     }
                 }
-                Event::MouseMotion {
-                    x, y, xrel, yrel, ..
-                } => {
+                Event::MouseMotion { xrel, yrel, .. } => {
                     if mouse_state.left() {
                         let camera_delta =
                             adaptor.unproject_scalev(DVec2::new(xrel as f64, yrel as f64));
                         adaptor = adaptor.moved(-camera_delta);
                     }
                 }
-                Event::MouseWheel {
-                    x, y, direction, ..
-                } => {
+                Event::MouseWheel { y, direction, .. } => {
                     let amount = match direction {
                         MouseWheelDirection::Normal => y,
                         MouseWheelDirection::Flipped => -y,

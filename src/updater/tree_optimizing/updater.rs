@@ -7,6 +7,7 @@ use rayon::iter::ParallelIterator;
 
 use crate::Body;
 use crate::World;
+use crate::metrics::start_clock;
 use crate::updater::BaseUpdater;
 
 #[derive(Clone, Copy)]
@@ -209,6 +210,8 @@ impl Updater {
 
 impl BaseUpdater for Updater {
     fn update(&self, world: &World, dt: f64) -> World {
+        let _guard = start_clock();
+
         let root_node = self.create_root_node(world);
         self.update_with_node(world, dt, Arc::new(root_node))
     }
