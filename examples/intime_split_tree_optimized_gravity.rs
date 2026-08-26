@@ -1,43 +1,39 @@
 use clock::Clock;
-use glam::DVec2;
+use ::glam::DVec2;
+use macroquad::prelude::*;
 use physicsrs::Body;
 use physicsrs::World;
 use physicsrs::updater;
 use physicsrs::updater::BaseUpdater;
-use rand::Rng;
+use ::rand::Rng as _;
 use scrollrs::ScrollAdaptor;
 use scrollrs::{self, Projector};
-use sdl2::event::Event;
-use sdl2::event::WindowEvent;
-use sdl2::keyboard::Keycode;
-use sdl2::mouse::MouseWheelDirection;
-use sdl2::pixels::Color;
-use sdl2::rect::Rect;
 
-fn main() {
+fn window_conf() -> Conf {
+    Conf {
+        window_title: "wasans".to_owned(),
+        window_width: 500,
+        window_height: 500,
+        window_resizable: true,
+        ..Default::default()
+    }
+}
+
+#[macroquad::main(window_conf)]
+async fn main() {
     // window setup
-    let mut screen_width: u32 = 500;
-    let mut screen_height: u32 = 500;
+    let mut window_width: u32 = 500;
+    let mut window_height: u32 = 500;
     let fps: f64 = 120000000000000.0;
     let mut dt: f64 = 1.0 / fps;
 
-    // sdl setup
-    let sdl = sdl2::init().unwrap();
-    let mut event_pump = sdl.event_pump().unwrap();
-    let video = sdl.video().unwrap();
-    let window = video
-        .window("wasans", screen_width, screen_height)
-        .position_centered()
-        .resizable()
-        .build()
-        .unwrap();
-    let mut canvas = window.into_canvas().build().unwrap();
     let mut clock = Clock::new(1.0 / fps);
 
     // scroll adaptor setup
     let mut adaptor =
-        ScrollAdaptor::new(screen_width as f64, screen_height as f64, None, None, None);
+        ScrollAdaptor::new(window_width as f64, window_height as f64, None, None, None);
     let wheel_sensitivity = 0.1;
+    let mut prev_mouse_position = DVec2::new(mouse_position().0 as f64, mouse_position().1 as f64);
 
     // simulator setup
 
@@ -52,7 +48,7 @@ fn main() {
     let mut running = false;
 
     let generate_radius = 50.0;
-    let mut rng = rand::rng();
+    let mut rng = ::rand::rng();
 
     for _ in 0..10000 {
         let position = loop {
@@ -75,80 +71,60 @@ fn main() {
             .push(Body::new(position - velocity, position, 2.0));
     }
 
-    'running: loop {
+    loop {
         dt = clock.last_dt;
 
-        let mouse_state = event_pump.mouse_state();
+        let current_width = screen_width() as u32;
+        let current_height = screen_height() as u32;
+        if current_width != window_width || current_height != window_height {
+            window_width = current_width;
+            window_height = current_height;
+            adaptor = adaptor.resized(window_width as f64, window_height as f64, None, None);
+        }
 
-        for event in event_pump.poll_iter() {
-            match event {
-                Event::Quit { .. } => break 'running,
-                Event::Window { win_event, .. } => {
-                    if let WindowEvent::Resized(width, height) = win_event {
-                        screen_width = width as u32;
-                        screen_height = height as u32;
-                        adaptor =
-                            adaptor.resized(screen_width as f64, screen_height as f64, None, None);
-                    }
-                }
-                Event::MouseMotion {
-                    x, y, xrel, yrel, ..
-                } => {
-                    if mouse_state.left() {
-                        let camera_delta =
-                            adaptor.unproject_scalev(DVec2::new(xrel as f64, yrel as f64));
-                        adaptor = adaptor.moved(-camera_delta);
-                    }
-                }
-                Event::MouseWheel {
-                    x, y, direction, ..
-                } => {
-                    let amount = match direction {
-                        MouseWheelDirection::Normal => y,
-                        MouseWheelDirection::Flipped => -y,
-                        _ => 0,
-                    };
-                    adaptor = adaptor.zoom(amount as f64 * wheel_sensitivity);
-                }
-                Event::KeyDown {
-                    keycode: Some(key), ..
-                } => {
-                    if key == Keycode::Space {
-                        running = !running;
-                    }
-                }
+        let current_mouse_position =
+            DVec2::new(mouse_position().0 as f64, mouse_position().1 as f64);
+        if is_mouse_button_down(MouseButton::Left) {
+            let mouse_delta = current_mouse_position - prev_mouse_position;
+            let camera_delta = adaptor.unproject_scalev(mouse_delta);
+            adaptor = adaptor.moved(-camera_delta);
+        }
+        prev_mouse_position = current_mouse_position;
 
-                _ => {}
-            }
+        let (_, wheel_y) = mouse_wheel();
+        if wheel_y != 0.0 {
+            adaptor = adaptor.zoom(wheel_y as f64 * wheel_sensitivity);
+        }
+
+        if is_key_pressed(KeyCode::Space) {
+            running = !running;
         }
 
         if running {
             world = updater.update(&world, 1.0 / 300.0);
         }
 
-        canvas.set_draw_color(Color::RGB(0, 0, 0));
-        canvas.clear();
+        clear_background(BLACK);
 
-        canvas.set_draw_color(Color::RGB(255, 255, 255));
         for body in world.bodies.iter() {
             let center_position = adaptor.project(body.position);
             let radius = body.mass.sqrt() * 0.2;
             let size = adaptor.project_scalev(DVec2::new(radius, -radius));
             let rect_position = center_position - size / 2.0;
 
-            let rect = Rect::new(
-                rect_position.x as i32,
-                rect_position.y as i32,
-                size.x as u32,
-                size.y as u32,
+            draw_rectangle(
+                rect_position.x as f32,
+                rect_position.y as f32,
+                size.x as f32,
+                size.y as f32,
+                WHITE,
             );
-
-            canvas.fill_rect(rect).unwrap();
         }
 
         adaptor = adaptor.updated(dt);
 
-        canvas.present();
         clock = clock.tick(fps);
+
+        next_frame().await
     }
 }
